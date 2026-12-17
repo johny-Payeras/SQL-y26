@@ -1,0 +1,28 @@
+
+-- prd_key EG: 'BC-M005', 'BK-R64Y-48'
+
+INSERT INTO DataWarehouse.Silver.erp_px_cat (
+    ID,
+    CAT,
+    SUBCAT,
+    MAINTENANCE
+)
+SELECT 
+    CONCAT(SUBSTRING(TRIM(ID),1,2),REPLACE(TRIM(SUBSTRING(ID,3,1)),TRIM(SUBSTRING(ID,3,1)),'-'),SUBSTRING(TRIM(ID),4,LEN(ID))) AS 'ID'-- prd_key from silver.crm_prd_info
+    ,TRIM(CAT) AS 'CAT'
+    ,TRIM(SUBCAT) AS 'SUBCAT'
+    ,CASE 
+    WHEN UPPER(TRIM(MAINTENANCE)) LIKE '%NO%' THEN 'NO'
+    WHEN UPPER(TRIM(MAINTENANCE)) LIKE '%N%' THEN 'NO'
+    WHEN UPPER(TRIM(MAINTENANCE)) LIKE '%YES%' THEN 'YES'
+    WHEN UPPER(TRIM(MAINTENANCE)) LIKE '%Y%' THEN 'YES'
+ELSE UPPER(TRIM(MAINTENANCE))
+END AS 'MAINTENANCE'
+
+  FROM DataWarehouse.Bronze.erp_px_cat
+  WHERE ID NOT IN (SELECT prd_key FROM DataWarehouse.Silver.crm_prd_info)
+
+
+
+
+--SELECT TOP 1000 * FROM DataWarehouse.Silver.crm_prd_info
