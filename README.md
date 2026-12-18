@@ -1,17 +1,18 @@
 # SQL-y26 · Retail Sales Data Warehouse
 
-This project brings six CRM and ERP extracts into a SQL Server warehouse so analysts can explore orders by customer, product and date. It follows a sale from a CSV file through two batch loads to a **Kimball star schema** for SQL analysis and Power BI.
+**Which product categories appear in the most orders?** Explore that question with six CRM and ERP extracts, two SQL Server batch loads and a **Kimball star schema** for SQL and Power BI.
+
+Start with the [sample query](#which-product-categories-appear-in-the-most-orders), trace a product through the [data catalog](docs/data_catalog.md#trace-a-customer-and-product), or [run the pipeline locally](#run-locally) with your own extracts.
 
 **[Data catalog](docs/data_catalog.md)** · [Architecture](#architecture) · [Sales data mart](#sales-data-mart) · [Run locally](#run-locally) · [Quality checks](#quality-checks)
 
 ## Architecture
 
+![CRM and ERP files flow through Bronze, Silver and Gold in SQL Server to Power BI and SQL reports](./Diagrams/architecture.png)
 
-[![Original Medallion architecture showing CRM and ERP files flowing through Bronze, Silver and Gold in SQL Server to reporting tools](Diagrams/architecture.png)](Diagrams/architecture.png)
+[Full-size diagram](./Diagrams/architecture.png) · [Editable draw.io original](Diagrams/Arquitecture_Diagram.drawio) · [Data flow and integration model](Diagrams/Data_Flow_Diagram.drawio) · [Implemented lineage](docs/data_catalog.md#source-to-report)
 
-[Editable draw.io original](Diagrams/Arquitecture_Diagram.drawio) · [Data flow and integration model](Diagrams/Data_Flow_Diagram.drawio) · [Implemented lineage]
-
-The original diagram illustrates a retail design with ERP sales and inventory. In this implementation, **CRM supplies customers, products and sales**. **ERP supplies demographics, locations and product classifications**. The six extracts contain no inventory feed.
+The original diagram shows the overall retail architecture. In this sales project, **CRM supplies customers, products and sales**. **ERP adds customer demographics, locations and product categories**.
 
 ### From source files to reports
 
@@ -32,9 +33,9 @@ The central fact records sales details. An order may contain multiple lines, so 
 
 | Gold view | Intended grain | Relationship |
 | --- | --- | --- |
-| [`fact_sales`](Ingestion/Gold_Ingestion/fact_sales.sql) | One row per accepted sales line | Carries `customer_number`, `product_number`, order dates and measures |
-| [`dim_customers`](Ingestion/Gold_Ingestion/dim_customers.sql) | One row per current customer | Joins on `customer_number` and adds ERP demographics and country |
-| [`dim_products`](Ingestion/Gold_Ingestion/dim_products.sql) | One row per current product | Joins on `product_number` and adds ERP category and subcategory |
+| [`fact_sales`](docs/data_catalog.md#goldfact_sales) | One row per accepted sales line | Carries `customer_number`, `product_number`, order dates and measures |
+| [`dim_customers`](docs/data_catalog.md#golddim_customers) | One row per current customer | Joins on `customer_number` and adds ERP demographics and country |
+| [`dim_products`](docs/data_catalog.md#golddim_products) | One row per current product | Joins on `product_number` and adds ERP category and subcategory |
 
 Gold exposes **Type 1 current attributes**. An old order therefore appears under the product's current classification. For Power BI, use the business numbers above for one-to-many relationships from each dimension to the fact after checking uniqueness. The generated `customer_key` and `product_key` values can change across refreshes.
 
@@ -55,19 +56,17 @@ GROUP BY COALESCE(p.category, 'Unclassified')
 ORDER BY orders DESC, category;
 ```
 
-> [!WARNING]
-> **Reporting limitations.** The Silver procedure currently reads price into the quantity and sales calculations. Its country mapping also matches `US` inside `AUSTRALIA`. Validate these fields before reporting units, sales amounts or country breakdowns. The catalog includes a [worked sales example](docs/data_catalog.md#sales-calculation) and [validation SQL](docs/data_catalog.md#acceptance-checks).
+Try changing the grouping from category to product line. Then explore the [sales metrics](docs/data_catalog.md#sales-metrics) and use the [validation queries](docs/data_catalog.md#acceptance-checks) to see how the source values reach the mart.
 
 ## Run locally
 
-Use a running SQL Server 2022 container, a SQL client that supports `GO`, and the six source CSVs. The repository's `datasets/` directory is a placeholder. The [file inventory](docs/data_catalog.md#bronze) lists the required names, field order and container paths.
+To follow along, use a SQL Server 2022 container, a SQL client that supports `GO` and your own six CSV extracts. The [file inventory](docs/data_catalog.md#bronze) shows the file names, field order and container paths.
 
-> [!CAUTION]
-> Start with a fresh development database. The DDL scripts drop and recreate tables, and both loaders truncate their targets. A failed refresh can leave a partially loaded batch.
+Use a fresh development instance for this walkthrough. The setup scripts recreate tables, and each refresh replaces the Bronze and Silver data.
 
-1. **Stage the files.** Follow the [Docker copy commands](docs/constitution.md#extraction) to copy the extracts into `/tmp` and verify all six paths. The example container is named `sqlbootcamp`.
-2. **Create the warehouse.** Run [DDL_Bronze.sql](DDL/DDL_Bronze.sql) to create `DataWarehouse`, its three schemas and the Bronze tables. Run [DDL_Silver.sql](DDL/DDL_Silver.sql) next.
-3. **Define the loaders.** Select `DataWarehouse` in your SQL client. On a fresh installation, replace the opening `ALTER PROCEDURE` in the [Bronze script](Ingestion/Bronze_Ingestion/Script_Store_Procedure_Bronze_Layer.sql) with `CREATE OR ALTER PROCEDURE` in the query editor before running it. Then run the [Silver script](Ingestion/Silver_Ingestion/Store_Procedure_Silver_Ingestion.sql).
+1. **Stage the files.** Use `docker cp` for each file in the [inventory](docs/data_catalog.md#bronze). For example, from your extracts folder run `docker cp source_crm/cust_info.csv sqlbootcamp:/tmp/cust_info.csv`. Replace `sqlbootcamp` with your container name, and use lowercase destination names for the ERP files.
+2. **Create the warehouse.** Run [DDL_Bronze.sql](scripts/DDL/DDL_Bronze.sql) to create `DataWarehouse`, its three schemas and the Bronze tables. Run [DDL_Silver.sql](scripts/DDL/DDL_Silver.sql) next.
+3. **Define the loaders.** Select `DataWarehouse` in your SQL client. On a fresh installation, replace the opening `ALTER PROCEDURE` in the [Bronze script](scripts/Ingestion/Bronze_Ingestion/Script_Store_Procedure_Bronze_Layer.sql) with `CREATE OR ALTER PROCEDURE` in the query editor before running it. Then run the [Silver script](scripts/Ingestion/Silver_Ingestion/Store_Procedure_Silver_Ingestion.sql).
 4. **Load Bronze, then Silver.** Run each command after the preceding step succeeds.
 
    ```sql
@@ -79,14 +78,14 @@ Use a running SQL Server 2022 container, a SQL client that supports `GO`, and th
    GO
    ```
 
-5. **Create the views.** Run [dim_customers.sql](Ingestion/Gold_Ingestion/dim_customers.sql) and [dim_products.sql](Ingestion/Gold_Ingestion/dim_products.sql) first, then [fact_sales.sql](Ingestion/Gold_Ingestion/fact_sales.sql). Run each file separately in `DataWarehouse`.
+5. **Build the sales mart.** In `DataWarehouse`, define [customers](docs/data_catalog.md#golddim_customers) and [products](docs/data_catalog.md#golddim_products) first, then [sales](docs/data_catalog.md#goldfact_sales). The [join guide](docs/data_catalog.md#join-guide) shows how the views fit together.
 6. **Validate the batch.** Run the [acceptance checks](docs/data_catalog.md#acceptance-checks) before querying the mart or refreshing a Power BI model.
 
 For later refreshes, replace the six files, execute the two loaders in order and repeat the checks. The Gold views read Silver at query time.
 
 ## Quality checks
 
-The project uses **Spec-Driven Development (SDD)**. The [project constitution](docs/constitution.md) sets the loading and modeling rules. The [data catalog](docs/data_catalog.md) maps those rules to the SQL, documents all 101 columns and records [implementation gaps](docs/data_catalog.md#specification-and-gaps).
+The project uses **Spec-Driven Development (SDD)**. The [architecture specification](docs/data_catalog.md#architecture-and-lineage) describes the loading and modeling rules. The [data catalog](docs/data_catalog.md) maps those rules to the SQL, documents all 101 columns and compares [design decisions with the implemented rules](docs/data_catalog.md#specification-and-gaps).
 
 | Check | What to verify |
 | --- | --- |
@@ -96,7 +95,11 @@ The project uses **Spec-Driven Development (SDD)**. The [project constitution](d
 | [A4 · Fact coverage](docs/data_catalog.md#a4-fact-coverage) | Dimension joins preserve line counts and resolve customer and product numbers. |
 | [A5 · Country mapping](docs/data_catalog.md#a5-country-mapping) | Australian source records retain their country in Silver. |
 
-Additional references include the [exploratory SQL tests](tests/), [Silver transformation scripts](Transformation/Silver_Layer/), [draft naming conventions](docs/specs/naming-conventions.md) and [early CRM glossary](docs/data-dictionary.md).
+Explore the [Silver transformation scripts](scripts/Transformation/Silver_Layer/) to see the rules for each source table alongside the [column definitions](docs/data_catalog.md#silver).
+
+## Make it your own
+
+Fork the project and try adding a date dimension. Which date would you use to compare ordering patterns with shipping activity? Share your approach or suggest another analysis in [GitHub Issues](https://github.com/johny-Payeras/SQL-y26/issues).
 
 ---
 
