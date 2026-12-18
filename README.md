@@ -6,9 +6,10 @@ This project brings six CRM and ERP extracts into a SQL Server warehouse so anal
 
 ## Architecture
 
+
 [![Original Medallion architecture showing CRM and ERP files flowing through Bronze, Silver and Gold in SQL Server to reporting tools](Diagrams/architecture.png)](Diagrams/architecture.png)
 
-[Editable draw.io original](Diagrams/Arquitecture_Diagram.drawio) · [Data flow and integration model](Diagrams/Data_Flow_Diagram.drawio) · [Implemented lineage](docs/data_catalog.md#source-to-report)
+[Editable draw.io original](Diagrams/Arquitecture_Diagram.drawio) · [Data flow and integration model](Diagrams/Data_Flow_Diagram.drawio) · [Implemented lineage]
 
 The original diagram illustrates a retail design with ERP sales and inventory. In this implementation, **CRM supplies customers, products and sales**. **ERP supplies demographics, locations and product classifications**. The six extracts contain no inventory feed.
 
