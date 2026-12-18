@@ -6,9 +6,6 @@ Six CSV extracts feed twelve tables and three views. This catalog describes the 
 
 Start with [Gold](#gold-sales-data-mart) to query orders by customer and product. Use the [join guide](#join-guide) to connect the tables, or follow a field back through [Silver](#silver) and [Bronze](#bronze) to its source.
 
-> [!WARNING]
-> **Validate sales before reporting.** The Silver loader reads `sls_price` for all three sales measures. Quantity and total sales can be wrong even when the joins succeed. The country mapping also classifies `AUSTRALIA` as `UNITED STATES`. See the [worked example](#sales-calculation) and [acceptance checks](#acceptance-checks).
-
 | Section | What it answers |
 | --- | --- |
 | [Architecture and lineage](#architecture-and-lineage) | How do files become a sales mart? |
@@ -24,9 +21,9 @@ The warehouse uses **Medallion architecture** to separate raw ingestion, data pr
 
 | Stage | Input and processing | Output and refresh |
 | --- | --- | --- |
-| Extraction | Pull full CRM and ERP file extracts into the SQL Server container. The [constitution](constitution.md) describes a daily 08:00 local copy job. | Six files under `/tmp`. The schedule covers file transfer only. |
-| Bronze | [`Bronze.sp_load_bronze_tables`](../Ingestion/Bronze_Ingestion/Script_Store_Procedure_Bronze_Layer.sql) truncates each table and uses `BULK INSERT`. | Six source-shaped tables holding the latest loaded batch. |
-| Silver | [`Silver.load_silver_tables`](../Ingestion/Silver_Ingestion/Store_Procedure_Silver_Ingestion.sql) truncates and rebuilds tables from Bronze. | Six source-aligned tables with typed dates, measures and standardized join fields. |
+| Extraction | Pull full CRM and ERP file extracts into the SQL Server container. The project schedules the file copy at 08:00 local time each day. | Six files under `/tmp`. The schedule covers file transfer only. |
+| Bronze | [`Bronze.sp_load_bronze_tables`](../scripts/Ingestion/Bronze_Ingestion/Script_Store_Procedure_Bronze_Layer.sql) truncates each table and uses `BULK INSERT`. | Six source-shaped tables holding the latest loaded batch. |
+| Silver | [`Silver.load_silver_tables`](../scripts/Ingestion/Silver_Ingestion/Store_Procedure_Silver_Ingestion.sql) truncates and rebuilds tables from Bronze. | Six source-aligned tables with typed dates, measures and standardized join fields. |
 | Gold | Two dimension views integrate CRM and ERP. One fact view resolves each sale against the dimensions. | Three views read Silver at query time for Power BI and ad hoc SQL. There is no physical Gold load. |
 
 Run Bronze before Silver, and query Gold after the full refresh finishes. Neither procedure wraps the entire batch in a transaction. A failed or in-progress refresh can expose empty tables or a mixture of batches. The Bronze definition uses `ALTER PROCEDURE` and assumes the procedure already exists.
@@ -72,7 +69,7 @@ The [architecture diagram](../Diagrams/Arquitecture_Diagram.drawio) describes th
 
 ## Bronze
 
-[Bronze DDL](../DDL/DDL_Bronze.sql) · [File loader](../Ingestion/Bronze_Ingestion/Script_Store_Procedure_Bronze_Layer.sql)
+[Bronze DDL](../scripts/DDL/DDL_Bronze.sql) · [File loader](../scripts/Ingestion/Bronze_Ingestion/Script_Store_Procedure_Bronze_Layer.sql)
 
 **Grain** means what one row represents. Each Bronze row corresponds to one parsed CSV record. The loader skips the header, splits fields on commas and maps them by position. It sets `ROWTERMINATOR = '0x0a'` for CRM customers and products and uses the default row terminator with `TABLOCK` for the other four files.
 
@@ -158,7 +155,7 @@ All 32 Bronze columns use **`VARCHAR(50)`**, including dates, amounts and IDs. T
 
 ## Silver
 
-[Silver DDL](../DDL/DDL_Silver.sql) · [Silver loader](../Ingestion/Silver_Ingestion/Store_Procedure_Silver_Ingestion.sql)
+[Silver DDL](../scripts/DDL/DDL_Silver.sql) · [Silver loader](../scripts/Ingestion/Silver_Ingestion/Store_Procedure_Silver_Ingestion.sql)
 
 Each table reads its same-named Bronze table. Unless a rule names a different input, the source column has the same name as the target. `TRY_CONVERT` returns `NULL` for a failed text-to-date or text-to-number conversion. Direct casts and implicit conversions can stop the load.
 
@@ -217,7 +214,7 @@ For example, if a product starts on 2024-01-01 and changes on 2024-07-01, the fi
 
 ##### Sales calculation
 
-The [numeric expressions](../Ingestion/Silver_Ingestion/Store_Procedure_Silver_Ingestion.sql#L115-L122) all parse the same price field. The [amount rule](../Ingestion/Silver_Ingestion/Store_Procedure_Silver_Ingestion.sql#L149-L161) runs on the decimal candidates before quantity is stored as an integer.
+The [numeric expressions](../scripts/Ingestion/Silver_Ingestion/Store_Procedure_Silver_Ingestion.sql#L115-L122) all parse the same price field. The [amount rule](../scripts/Ingestion/Silver_Ingestion/Store_Procedure_Silver_Ingestion.sql#L149-L161) runs on the decimal candidates before quantity is stored as an integer.
 
 1. If price and quantity are present and the candidate amount is missing, nonpositive or different from their product, use price × quantity.
 2. Otherwise keep a positive candidate amount.
@@ -258,7 +255,7 @@ Each ERP load projects a row per source record. No ERP table deduplicates its jo
 | 5–9 | `AUSTRALIA`, `CANADA`, `UNITED KINGDOM`, `GERMANY`, `UNITED STATES` | Corresponding uppercase name if reached |
 | Fallback | Unmatched or missing | `NA` |
 
-The [first pattern](../Ingestion/Silver_Ingestion/Store_Procedure_Silver_Ingestion.sql#L214-L225) matches the letters **US** in **AUSTRALIA**. The later Australia branch cannot handle that value.
+The [first pattern](../scripts/Ingestion/Silver_Ingestion/Store_Procedure_Silver_Ingestion.sql#L214-L225) matches the letters **US** in **AUSTRALIA**. The later Australia branch cannot handle that value.
 
 #### Silver.erp_px_cat
 
@@ -311,7 +308,7 @@ The diagram shows selected attributes and expected cardinalities. A sales line m
 
 ### Gold.dim_customers
 
-[View definition](../Ingestion/Gold_Ingestion/dim_customers.sql) · **CRM + ERP** · One row per retained CRM customer if each ERP lookup matches at most once.
+`dim_customers.sql` · **CRM + ERP** · One row per retained CRM customer if each ERP lookup matches at most once.
 
 In this view, `c` is `Silver.crm_cust_info`, `e` is `Silver.erp_cust` and `l` is `Silver.erp_loc`. SQL types below follow the projected expressions and source DDL.
 
@@ -330,7 +327,7 @@ In this view, `c` is `Silver.crm_cust_info`, `e` is `Silver.erp_cust` and `l` is
 
 ### Gold.dim_products
 
-[View definition](../Ingestion/Gold_Ingestion/dim_products.sql) · **CRM + ERP** · One row per open-ended CRM version before category enrichment. The intended reporting grain is one row per product number.
+`dim_products.sql` · **CRM + ERP** · One row per open-ended CRM version before category enrichment. The intended reporting grain is one row per product number.
 
 Here `p` is `Silver.crm_prd_info` filtered to `prd_end_dt IS NULL` and `k` is `Silver.erp_px_cat`. Two original composite keys can share a shortened product number. Verify uniqueness after filtering and enrichment.
 
@@ -350,7 +347,7 @@ Here `p` is `Silver.crm_prd_info` filtered to `prd_end_dt IS NULL` and `k` is `S
 
 ### Gold.fact_sales
 
-[View definition](../Ingestion/Gold_Ingestion/fact_sales.sql) · **CRM sales + integrated dimensions** · One row per accepted Silver detail **if** each dimension returns at most one match. No aggregation or line identifier is added. Neither order number alone nor an order and product pair is guaranteed unique.
+`fact_sales.sql` · **CRM sales + integrated dimensions** · One row per accepted Silver detail **if** each dimension returns at most one match. No aggregation or line identifier is added. Neither order number alone nor an order and product pair is guaranteed unique.
 
 Here `s` is `Silver.crm_sales_info`, `p` is `Gold.dim_products` and `c` is `Gold.dim_customers`.
 
@@ -465,16 +462,16 @@ ORDER BY order_month;
 
 ## Specification and gaps
 
-This catalog applies **Spec-Driven Development (SDD)** by connecting the [active constitution](constitution.md) and [draft naming conventions](specs/naming-conventions.md) to executable SQL and observable results. The DDL defines physical types. The two stored procedures define the load path. Gold view definitions define the reporting interface. Exploratory scripts illustrate development work.
+This catalog applies **Spec-Driven Development (SDD)** by connecting the architecture and naming rules to executable SQL and observable results. The DDL defines physical types. The two stored procedures define the load path. Gold view definitions define the reporting interface. Exploratory scripts illustrate development work.
 
 | ID | Requirement or design intent | Evidence in the local SQL | Verification |
 | --- | --- | --- | --- |
 | S1 | Preserve source-shaped data and refresh in full batches. | Both procedures truncate and reload. Sales and products come from CRM. The constitution's example assigns sales and inventory to ERP. No inventory feed appears in these six loads. | Compare the [Bronze inventory](#bronze) with the delivered extracts and run A1. |
-| S2 | Clean records without changing the meaning of sales measures. | The Silver procedure parses price three times. The [sales test](../tests/Test_Silver_crm_sales_info.sql) reads independent inputs and uses absolute values, unlike the procedure. | A2 tests independent inputs while retaining the procedure's signed arithmetic. Confirm how returns should work before changing it. |
+| S2 | Clean records without changing the meaning of sales measures. | The Silver procedure parses price three times. The [measure lineage check](#a2-measure-lineage) reads each input independently. | A2 tests independent inputs while retaining the procedure's signed arithmetic. Confirm how returns should work before changing it. |
 | S3 | Expose one current customer and product per business number. | Customers are ranked by raw ID and products filtered by open end date. Lookups and shortened keys can cause duplicates. | A3 checks both ERP lookups and final dimension numbers. |
 | S4 | Preserve accepted lines in a Kimball sales star. | The fact joins by business number. Dimension row numbers are calculated on demand. No physical constraints enforce the model. | A4 checks fact cardinality and identifies missing dimension matches. |
 | S5 | Standardize location without changing the country. | Ordered substring matching can misclassify Australia. | A5 checks the affected source population. |
-| S6 | Use predictable names and distinguish IDs from generated keys. | `cst_key` and `prd_key` are source business fields. The Gold aliases `fisrt_name` and `prodcut_start_date` contain spelling errors. The [draft glossary](data-dictionary.md) also lists older Bronze types. | Compare the view definitions and DDL with this catalog before changing consumer queries. |
+| S6 | Use predictable names and distinguish IDs from generated keys. | `cst_key` and `prd_key` are source business fields. The Gold aliases `fisrt_name` and `prodcut_start_date` contain spelling errors. | Compare the view definitions and DDL with this catalog before changing consumer queries. |
 
 ### Open decisions
 
@@ -484,7 +481,7 @@ This catalog applies **Spec-Driven Development (SDD)** by connecting the [active
 
 ## Acceptance checks
 
-Run these read-only SQL Server queries against the same completed `DataWarehouse` batch. A zero-row exception report is meaningful only after confirming the underlying tables contain the expected records. Existing [test scripts](../tests/) provide additional exploratory checks.
+Run these read-only SQL Server queries against the same completed `DataWarehouse` batch. A zero-row exception report is meaningful only after confirming the underlying tables contain the expected records.
 
 ### A1 Batch coverage
 
